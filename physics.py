@@ -1,214 +1,213 @@
 """
-physics.py - Full Solar System & Deep-Space 2.5D Orbital Re-Entry Engine.
+physics.py - True 3D Solid-Sphere Solar System Physics with Rapid Aggressive Steering.
 
-World size: 12,000 x 7,500 cosmic playground!
-  - All 8 planets (Mercury, Venus, Earth, Mars, Jupiter, Saturn, Uranus, Neptune)
-  - Blazing Sun, Moon (Luna), Europa, Titan
-  - 8-body Asteroid Belt (Ceres, Vesta, Pallas, Juno, Eros, Ida, Psyche, Bennu)
-  - Iconic Spacecraft & Wonders: ISS, James Webb (JWST), Hubble, Voyager 1,
-    Comet Halley, Relay Satellites, and Outer-Space Black Hole "Gargantua"
-  - EVERY object is draggable and EVERY planet, base, satellite, or empty space
-    coordinate is targetable with 2.5D atmospheric re-entry & course correction!
+Coordinate system (Three.js right-handed Y-up):
+  X: Sun (-580) -> Earth (430) -> Mars (860) -> Jupiter (1540) -> Saturn (2180) -> Neptune (3120)
+  Y: Vertical inclination above/below the orbital ecliptic plane
+  Z: Depth across the Solar System plane
+
+Key Guarantees:
+  1. ZERO CLIPPING: Every planet, moon, asteroid, satellite, comet, and black hole
+     is a solid 3D sphere. Rockets NEVER pass through or "over" objects—hitting a
+     non-target object is an immediate crash, and hitting a target planet's surface
+     always touches down right on the 3D surface!
+  2. RAPID AGGRESSIVE 3D COURSE CHANGING: High-G lateral steering thrusters ignite
+     both when dodging close obstacles AND when entering a planet's 3D atmosphere
+     or terminal zone, enabling sharp, dramatic 3D curves around globes and asteroids!
 """
 
 import math
 from brain import PodBrain
 
 
-WORLD_W = 12000.0
-WORLD_H = 7500.0
+DEFAULT_LAUNCH_POS = (-15.0, 22.0, 55.0)
+BULLSEYE_BASE_R = 28.0
 
-DEFAULT_LAUNCH_X = 2460.0
-DEFAULT_LAUNCH_Y = 3280.0
-
-BULLSEYE_RADIUS = 56.0
-ATMO_DRAG = 0.58
-FUEL_BURN_RATE = 0.16
+ATMO_DRAG = 0.55
+FUEL_BURN_RATE = 0.11
 
 DT = 1.0 / 45.0
 MAX_STEPS = 540
 
 
 def default_cosmic_bodies() -> list:
-    """28 massive, recognizable, draggable Solar System & deep-space objects."""
+    """27 massive 3D Solar System & deep-space bodies (X, Y, Z, radius, atmosphere, gravity)."""
     return [
-        # --- THE SUN ---
-        {"id": "sun",       "name": "THE SUN",      "kind": "sun",       "x": 920.0,   "y": 3750.0, "r": 640.0, "atmo_r": 920.0,  "gm": 280_000_000.0},
+        # --- THE BLAZING SUN ---
+        {"id": "sun",        "name": "THE SUN",      "kind": "sun",       "x": -580.0, "y": 0.0,    "z": 0.0,    "r": 210.0, "atmo_r": 270.0, "gm": 5_800_000.0},
 
         # --- INNER ROCKY PLANETS ---
-        {"id": "mercury",   "name": "MERCURY",      "kind": "mercury",   "x": 2050.0,  "y": 4380.0, "r": 125.0, "atmo_r": 0.0,    "gm": 16_000_000.0},
-        {"id": "venus",     "name": "VENUS",        "kind": "venus",     "x": 2780.0,  "y": 2480.0, "r": 255.0, "atmo_r": 370.0,  "gm": 52_000_000.0},
+        {"id": "mercury",    "name": "MERCURY",      "kind": "mercury",   "x": -185.0, "y": -18.0,  "z": 215.0,  "r": 26.0,  "atmo_r": 0.0,   "gm": 280_000.0},
+        {"id": "venus",      "name": "VENUS",        "kind": "venus",     "x": 55.0,   "y": 24.0,   "z": -285.0, "r": 48.0,  "atmo_r": 76.0,  "gm": 950_000.0},
 
         # --- EARTH + LUNA ---
-        {"id": "earth",     "name": "EARTH",        "kind": "earth",     "x": 3880.0,  "y": 3840.0, "r": 480.0, "atmo_r": 690.0,  "gm": 125_000_000.0},
-        {"id": "moon",      "name": "LUNA",         "kind": "moon",      "x": 3180.0,  "y": 3420.0, "r": 135.0, "atmo_r": 0.0,    "gm": 22_000_000.0},
+        {"id": "earth",      "name": "EARTH",        "kind": "earth",     "x": 430.0,  "y": 0.0,    "z": 105.0,  "r": 96.0,  "atmo_r": 162.0, "gm": 2_900_000.0},
+        {"id": "moon",       "name": "LUNA",         "kind": "moon",      "x": 215.0,  "y": 14.0,   "z": -18.0,  "r": 30.0,  "atmo_r": 0.0,   "gm": 480_000.0},
 
         # --- MARS ---
-        {"id": "mars",      "name": "MARS",         "kind": "mars",      "x": 5120.0,  "y": 2880.0, "r": 285.0, "atmo_r": 410.0,  "gm": 58_000_000.0},
+        {"id": "mars",       "name": "MARS",         "kind": "mars",      "x": 860.0,  "y": -22.0,  "z": -205.0, "r": 58.0,  "atmo_r": 102.0, "gm": 1_250_000.0},
 
-        # --- ASTEROID BELT (8 Draggable Space Rocks!) ---
-        {"id": "ast_ceres",  "name": "CERES",       "kind": "asteroid",  "x": 5880.0,  "y": 1480.0, "r": 88.0,  "atmo_r": 0.0,    "gm": 7_500_000.0},
-        {"id": "ast_vesta",  "name": "VESTA",       "kind": "asteroid",  "x": 6020.0,  "y": 2420.0, "r": 76.0,  "atmo_r": 0.0,    "gm": 5_500_000.0},
-        {"id": "ast_pallas", "name": "PALLAS",      "kind": "asteroid",  "x": 5760.0,  "y": 3450.0, "r": 72.0,  "atmo_r": 0.0,    "gm": 4_800_000.0},
-        {"id": "ast_juno",   "name": "JUNO",        "kind": "asteroid",  "x": 6120.0,  "y": 4240.0, "r": 66.0,  "atmo_r": 0.0,    "gm": 4_000_000.0},
-        {"id": "ast_eros",   "name": "EROS",        "kind": "asteroid",  "x": 5860.0,  "y": 5180.0, "r": 62.0,  "atmo_r": 0.0,    "gm": 3_400_000.0},
-        {"id": "ast_psyche", "name": "PSYCHE-16",   "kind": "asteroid",  "x": 6260.0,  "y": 5980.0, "r": 74.0,  "atmo_r": 0.0,    "gm": 4_600_000.0},
-        {"id": "ast_bennu",  "name": "BENNU",       "kind": "asteroid",  "x": 4560.0,  "y": 4960.0, "r": 58.0,  "atmo_r": 0.0,    "gm": 3_000_000.0},
-        {"id": "ast_ida",    "name": "IDA",         "kind": "asteroid",  "x": 4420.0,  "y": 1980.0, "r": 56.0,  "atmo_r": 0.0,    "gm": 2_800_000.0},
+        # --- 3D ASTEROID BELT (8 Draggable Craggy Space Rocks in 3D!) ---
+        {"id": "ast_ceres",  "name": "CERES",        "kind": "asteroid",  "x": 1120.0, "y": 55.0,   "z": -420.0, "r": 26.0,  "atmo_r": 0.0,   "gm": 180_000.0},
+        {"id": "ast_vesta",  "name": "VESTA",        "kind": "asteroid",  "x": 1160.0, "y": -38.0,  "z": -180.0, "r": 22.0,  "atmo_r": 0.0,   "gm": 140_000.0},
+        {"id": "ast_pallas", "name": "PALLAS",       "kind": "asteroid",  "x": 1095.0, "y": 30.0,   "z": 45.0,   "r": 21.0,  "atmo_r": 0.0,   "gm": 125_000.0},
+        {"id": "ast_juno",   "name": "JUNO",         "kind": "asteroid",  "x": 1185.0, "y": -52.0,  "z": 240.0,  "r": 20.0,  "atmo_r": 0.0,   "gm": 110_000.0},
+        {"id": "ast_eros",   "name": "EROS",         "kind": "asteroid",  "x": 1110.0, "y": 46.0,   "z": 430.0,  "r": 18.0,  "atmo_r": 0.0,   "gm": 95_000.0},
+        {"id": "ast_psyche", "name": "PSYCHE-16",    "kind": "asteroid",  "x": 1230.0, "y": -20.0,  "z": 580.0,  "r": 23.0,  "atmo_r": 0.0,   "gm": 135_000.0},
+        {"id": "ast_bennu",  "name": "BENNU",        "kind": "asteroid",  "x": 650.0,  "y": -44.0,  "z": 310.0,  "r": 17.0,  "atmo_r": 0.0,   "gm": 85_000.0},
+        {"id": "ast_ida",    "name": "IDA",          "kind": "asteroid",  "x": 625.0,  "y": 48.0,   "z": -330.0, "r": 17.0,  "atmo_r": 0.0,   "gm": 85_000.0},
 
         # --- GAS & ICE GIANTS ---
-        {"id": "jupiter",   "name": "JUPITER",      "kind": "jupiter",   "x": 7450.0,  "y": 3950.0, "r": 740.0, "atmo_r": 1020.0, "gm": 240_000_000.0},
-        {"id": "europa",    "name": "EUROPA",       "kind": "moon",      "x": 6640.0,  "y": 3180.0, "r": 105.0, "atmo_r": 0.0,    "gm": 14_000_000.0},
-        {"id": "saturn",    "name": "SATURN",       "kind": "saturn",    "x": 9250.0,  "y": 2480.0, "r": 590.0, "atmo_r": 840.0,  "gm": 185_000_000.0},
-        {"id": "titan",     "name": "TITAN",        "kind": "venus",     "x": 8660.0,  "y": 1620.0, "r": 118.0, "atmo_r": 175.0,  "gm": 16_000_000.0},
-        {"id": "uranus",    "name": "URANUS",       "kind": "uranus",    "x": 9960.0,  "y": 5180.0, "r": 370.0, "atmo_r": 520.0,  "gm": 95_000_000.0},
-        {"id": "neptune",   "name": "NEPTUNE",      "kind": "neptune",   "x": 11120.0, "y": 3620.0, "r": 360.0, "atmo_r": 510.0,  "gm": 92_000_000.0},
+        {"id": "jupiter",    "name": "JUPITER",      "kind": "jupiter",   "x": 1560.0, "y": 14.0,   "z": 175.0,  "r": 162.0, "atmo_r": 240.0, "gm": 5_600_000.0},
+        {"id": "europa",     "name": "EUROPA",       "kind": "moon",      "x": 1330.0, "y": 32.0,   "z": -45.0,  "r": 24.0,  "atmo_r": 0.0,   "gm": 320_000.0},
+        {"id": "saturn",     "name": "SATURN",       "kind": "saturn",    "x": 2210.0, "y": 34.0,   "z": -235.0, "r": 128.0, "atmo_r": 198.0, "gm": 4_400_000.0},
+        {"id": "titan",      "name": "TITAN",        "kind": "venus",     "x": 2005.0, "y": -25.0,  "z": -425.0, "r": 28.0,  "atmo_r": 46.0,  "gm": 380_000.0},
+        {"id": "uranus",     "name": "URANUS",       "kind": "uranus",    "x": 2670.0, "y": -32.0,  "z": 365.0,  "r": 78.0,  "atmo_r": 124.0, "gm": 2_200_000.0},
+        {"id": "neptune",    "name": "NEPTUNE",      "kind": "neptune",   "x": 3140.0, "y": 16.0,   "z": -125.0, "r": 76.0,  "atmo_r": 122.0, "gm": 2_150_000.0},
 
-        # --- ICONIC SPACECRAFT, COMET & BLACK HOLE ---
-        {"id": "iss",       "name": "ISS STATION",  "kind": "station",   "x": 3520.0,  "y": 2980.0, "r": 58.0,  "atmo_r": 0.0,    "gm": 0.0},
-        {"id": "jwst",      "name": "JAMES WEBB",   "kind": "jwst",      "x": 4560.0,  "y": 3980.0, "r": 62.0,  "atmo_r": 0.0,    "gm": 0.0},
-        {"id": "hubble",    "name": "HUBBLE",       "kind": "satellite", "x": 3340.0,  "y": 4620.0, "r": 48.0,  "atmo_r": 0.0,    "gm": 0.0},
-        {"id": "sat_comms", "name": "STARLINK HUB", "kind": "satellite", "x": 4960.0,  "y": 2040.0, "r": 46.0,  "atmo_r": 0.0,    "gm": 0.0},
-        {"id": "voyager",   "name": "VOYAGER 1",    "kind": "satellite", "x": 8520.0,  "y": 5520.0, "r": 52.0,  "atmo_r": 0.0,    "gm": 0.0},
-        {"id": "halley",    "name": "COMET HALLEY", "kind": "comet",     "x": 7420.0,  "y": 1520.0, "r": 72.0,  "atmo_r": 0.0,    "gm": 5_000_000.0},
-        {"id": "blackhole", "name": "GARGANTUA BH", "kind": "blackhole", "x": 10680.0, "y": 1560.0, "r": 165.0, "atmo_r": 0.0,    "gm": 220_000_000.0},
+        # --- ICONIC 3D SPACECRAFT, COMET & BLACK HOLE ---
+        {"id": "iss",        "name": "ISS STATION",  "kind": "station",   "x": 330.0,  "y": 54.0,   "z": -72.0,  "r": 17.0,  "atmo_r": 0.0,   "gm": 0.0},
+        {"id": "jwst",       "name": "JAMES WEBB",   "kind": "jwst",      "x": 620.0,  "y": -34.0,  "z": 165.0,  "r": 19.0,  "atmo_r": 0.0,   "gm": 0.0},
+        {"id": "hubble",     "name": "HUBBLE",       "kind": "satellite", "x": 345.0,  "y": -44.0,  "z": 268.0,  "r": 15.0,  "atmo_r": 0.0,   "gm": 0.0},
+        {"id": "sat_comms",  "name": "STARLINK HUB", "kind": "satellite", "x": 760.0,  "y": 46.0,   "z": -92.0,  "r": 15.0,  "atmo_r": 0.0,   "gm": 0.0},
+        {"id": "voyager",    "name": "VOYAGER 1",    "kind": "satellite", "x": 2440.0, "y": -60.0,  "z": 225.0,  "r": 17.0,  "atmo_r": 0.0,   "gm": 0.0},
+        {"id": "halley",     "name": "COMET HALLEY", "kind": "comet",     "x": 1520.0, "y": 135.0,  "z": -445.0, "r": 22.0,  "atmo_r": 0.0,   "gm": 140_000.0},
+        {"id": "blackhole",  "name": "GARGANTUA BH", "kind": "blackhole", "x": 2860.0, "y": 90.0,   "z": -530.0, "r": 56.0,  "atmo_r": 0.0,   "gm": 5_400_000.0},
     ]
 
 
-def build_landmarks(bodies: list) -> list:
-    """Named landing sites anchored onto Earth, Mars, Moon, Jupiter, and Saturn."""
+def build_3d_landmarks(bodies: list) -> list:
+    """Named 3D surface landing zones anchored cleanly onto 3D planet spheres."""
     by_id = {b["id"]: b for b in bodies}
+    # Unit normal (nx, ny, nz) on each planet's 3D sphere
     specs = [
-        # Earth landmarks (relative to Earth center in units of Earth R)
-        ("earth", "Cape Canaveral",   -0.52, -0.32),
-        ("earth", "North Pole Base",   0.04, -0.82),
-        ("earth", "London Pad",       -0.12, -0.54),
-        ("earth", "Sahara Outpost",    0.16, -0.22),
-        ("earth", "Amazon Basin",     -0.44,  0.24),
-        ("earth", "Tokyo Bay",         0.64, -0.26),
-        ("earth", "Sydney Harbor",     0.58,  0.48),
-        ("earth", "South Pole Dome",  -0.06,  0.82),
-        # Mars landmarks
-        ("mars",  "Olympus Mons",     -0.36, -0.26),
-        ("mars",  "Jezero Crater",     0.28,  0.22),
-        # Lunar landmark
-        ("moon",  "Tranquility Base",  0.18, -0.15),
-        # Giant planet cloud beacons
-        ("jupiter", "Great Red Spot", -0.24,  0.34),
-        ("saturn",  "Ring Beacon",     0.0,  -0.42),
+        ("earth",   "Cape Canaveral",  -0.68,  0.42,  0.60),
+        ("earth",   "North Pole Base",  0.00,  0.98,  0.20),
+        ("earth",   "London Orbital",  -0.24,  0.76,  0.60),
+        ("earth",   "Sahara Outpost",   0.35,  0.34,  0.87),
+        ("earth",   "Tokyo Bay",        0.86,  0.38,  0.34),
+        ("earth",   "Amazon Basin",    -0.58, -0.25,  0.77),
+        ("earth",   "South Pole Dome",  0.05, -0.98,  0.19),
+        ("earth",   "Far-Side Base",    0.72, -0.15, -0.68),
+        ("mars",    "Olympus Mons",    -0.62,  0.38,  0.69),
+        ("mars",    "Jezero Crater",    0.45,  0.25,  0.86),
+        ("moon",    "Tranquility Base",-0.55,  0.35,  0.76),
+        ("jupiter", "Great Red Spot",  -0.42, -0.34,  0.84),
+        ("saturn",  "Ring Beacon",     -0.55,  0.60,  0.58),
     ]
     out = []
-    for body_id, name, ox, oy in specs:
-        b = by_id.get(body_id)
+    for bid, name, nx, ny, nz in specs:
+        b = by_id.get(bid)
         if not b:
             continue
+        norm = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
+        ux, uy, uz = nx / norm, ny / norm, nz / norm
         out.append({
-            "body_id": body_id,
+            "body_id": bid,
             "name": name,
-            "ox": ox,
-            "oy": oy,
-            "x": round(b["x"] + ox * b["r"], 1),
-            "y": round(b["y"] + oy * b["r"], 1),
+            "nx": ux, "ny": uy, "nz": uz,
+            "x": round(b["x"] + ux * b["r"], 2),
+            "y": round(b["y"] + uy * b["r"], 2),
+            "z": round(b["z"] + uz * b["r"], 2),
         })
     return out
 
 
 class MissionConfig:
-    """Entire Solar System state with 27 draggable objects, landmarks, and universal target."""
+    """Full 3D Solar System state with 27 solid draggable bodies and 3D targeting."""
 
     def __init__(self):
-        self.launch_x = DEFAULT_LAUNCH_X
-        self.launch_y = DEFAULT_LAUNCH_Y
+        self.launch_x, self.launch_y, self.launch_z = DEFAULT_LAUNCH_POS
         self.objects = default_cosmic_bodies()
-        self.landmarks = build_landmarks(self.objects)
-        # Default target: Cape Canaveral on Earth (right in view when zoomed in!)
-        first_lm = self.landmarks[0]
-        self.target_x = first_lm["x"]
-        self.target_y = first_lm["y"]
-        self.target_name = first_lm["name"]
-        self.target_body_id = first_lm["body_id"]
+        self.landmarks = build_3d_landmarks(self.objects)
+        lm0 = self.landmarks[0]
+        self.target_x = lm0["x"]
+        self.target_y = lm0["y"]
+        self.target_z = lm0["z"]
+        self.target_name = lm0["name"]
+        self.target_body_id = lm0["body_id"]
 
-    def _body_by_id(self, bid: str):
-        for o in self.objects:
-            if o["id"] == bid:
-                return o
-        return None
-
-    def set_target(self, x: float, y: float, name: str = None, body_id: str = None) -> None:
-        self.target_x = max(120.0, min(WORLD_W - 120.0, float(x)))
-        self.target_y = max(120.0, min(WORLD_H - 120.0, float(y)))
+    def set_target(self, x: float, y: float, z: float, name: str = None, body_id: str = None) -> None:
+        self.target_x = max(-900.0, min(3600.0, float(x)))
+        self.target_y = max(-650.0, min(650.0, float(y)))
+        self.target_z = max(-1400.0, min(1400.0, float(z)))
         self.target_body_id = body_id
 
-        # Detect which planet/moon/satellite the user clicked inside (if any)
+        # If target lies on/inside a planet sphere, project cleanly onto its exact 3D surface!
         if self.target_body_id is None:
             for obj in self.objects:
-                if math.hypot(self.target_x - obj["x"], self.target_y - obj["y"]) <= obj["r"] + 34.0:
+                d = math.sqrt(
+                    (self.target_x - obj["x"]) ** 2
+                    + (self.target_y - obj["y"]) ** 2
+                    + (self.target_z - obj["z"]) ** 2
+                )
+                if d <= obj["r"] + 16.0:
                     self.target_body_id = obj["id"]
-                    if name is None:
-                        if obj["r"] >= 130.0:
-                            lat = round(-((self.target_y - obj["y"]) / obj["r"]) * 85.0, 1)
+                    break
+
+        if self.target_body_id is not None:
+            for obj in self.objects:
+                if obj["id"] == self.target_body_id:
+                    if obj["r"] >= 24.0:
+                        dx = self.target_x - obj["x"]
+                        dy = self.target_y - obj["y"]
+                        dz = self.target_z - obj["z"]
+                        d = math.sqrt(dx * dx + dy * dy + dz * dz) or 1.0
+                        self.target_x = obj["x"] + (dx / d) * obj["r"]
+                        self.target_y = obj["y"] + (dy / d) * obj["r"]
+                        self.target_z = obj["z"] + (dz / d) * obj["r"]
+                        if name is None:
+                            lat = round(math.degrees(math.asin(max(-1.0, min(1.0, dy / d)))), 0)
                             ns = "N" if lat >= 0 else "S"
-                            name = f"{obj['name']} {abs(lat):.0f}°{ns}"
-                        else:
+                            name = f"{obj['name']} {int(abs(lat))}°{ns}"
+                    else:
+                        self.target_x = obj["x"]
+                        self.target_y = obj["y"]
+                        self.target_z = obj["z"]
+                        if name is None:
                             name = obj["name"]
                     break
 
-        if name:
-            self.target_name = name
-        else:
-            self.target_name = f"DEEP SPACE ({int(self.target_x)}, {int(self.target_y)})"
+        self.target_name = name or f"DEEP SPACE ({int(self.target_x)}, {int(self.target_y)}, {int(self.target_z)})"
 
-    def move_object(self, obj_id: str, x: float, y: float) -> None:
-        nx = max(180.0, min(WORLD_W - 180.0, float(x)))
-        ny = max(180.0, min(WORLD_H - 180.0, float(y)))
+    def move_object(self, obj_id: str, x: float, y: float, z: float) -> None:
+        nx = max(-850.0, min(3500.0, float(x)))
+        ny = max(-450.0, min(450.0, float(y)))
+        nz = max(-1200.0, min(1200.0, float(z)))
         if obj_id == "launch":
-            self.launch_x = nx
-            self.launch_y = ny
+            self.launch_x, self.launch_y, self.launch_z = nx, ny, nz
             return
 
         for obj in self.objects:
             if obj["id"] == obj_id:
                 dx = nx - obj["x"]
                 dy = ny - obj["y"]
-                obj["x"] = nx
-                obj["y"] = ny
-                # Keep landmarks anchored to their planet when dragged!
+                dz = nz - obj["z"]
+                obj["x"], obj["y"], obj["z"] = nx, ny, nz
                 for lm in self.landmarks:
                     if lm["body_id"] == obj_id:
-                        lm["x"] = round(obj["x"] + lm["ox"] * obj["r"], 1)
-                        lm["y"] = round(obj["y"] + lm["oy"] * obj["r"], 1)
-                # Keep target anchored if the user targeted this object!
+                        lm["x"] = round(obj["x"] + lm["nx"] * obj["r"], 2)
+                        lm["y"] = round(obj["y"] + lm["ny"] * obj["r"], 2)
+                        lm["z"] = round(obj["z"] + lm["nz"] * obj["r"], 2)
                 if self.target_body_id == obj_id:
                     self.target_x += dx
                     self.target_y += dy
+                    self.target_z += dz
                 return
-
-    def mission_inputs(self) -> list:
-        dx = self.target_x - self.launch_x
-        dy = self.target_y - self.launch_y
-        dist = math.hypot(dx, dy)
-        ang = math.atan2(dy, dx)
-        return [
-            math.sin(ang),
-            math.cos(ang),
-            min(2.0, dist / 4500.0),
-            max(-1.0, min(1.0, (self.launch_x - WORLD_W * 0.5) / (WORLD_W * 0.5))),
-            max(-1.0, min(1.0, (self.launch_y - WORLD_H * 0.5) / (WORLD_H * 0.5))),
-        ]
 
     def to_dict(self) -> dict:
         return {
-            "world_w": WORLD_W,
-            "world_h": WORLD_H,
             "launch_x": self.launch_x,
             "launch_y": self.launch_y,
+            "launch_z": self.launch_z,
             "objects": [dict(o) for o in self.objects],
             "landmarks": [dict(l) for l in self.landmarks],
             "target_x": self.target_x,
             "target_y": self.target_y,
+            "target_z": self.target_z,
             "target_name": self.target_name,
             "target_body_id": self.target_body_id,
-            "bullseye_r": BULLSEYE_RADIUS,
+            "bullseye_r": BULLSEYE_BASE_R,
         }
 
 
@@ -218,17 +217,17 @@ def simulate_pod(
     record_frames: bool = False,
 ) -> dict:
     """
-    Fast interplanetary 2.5D simulation across all 27 Solar System objects.
-    Automatically scales launch energy and steering authority to target distance
-    so launching from Earth->Moon, Earth->Mars, or Sun->Neptune all feel great!
+    True 3D solid-sphere orbital simulation with rapid aggressive course-changing.
+
+    - NEVER passes through or clips inside any planet, moon, asteroid, or satellite.
+    - Fires aggressive 3D lateral thrusters when swerving around close obstacles
+      OR when banking sharply inside a planet's 3D atmosphere / terminal zone!
     """
-    tx = config.target_x
-    ty = config.target_y
+    tx, ty, tz = config.target_x, config.target_y, config.target_z
     target_bid = config.target_body_id
 
-    # Fast local tuple view of all bodies for tight physics loop performance
     bodies = [
-        (o["id"], o["name"], o["kind"], o["x"], o["y"], o["r"], o["atmo_r"], o["gm"])
+        (o["id"], o["name"], o["kind"], o["x"], o["y"], o["z"], o["r"], o["atmo_r"], o["gm"])
         for o in config.objects
     ]
 
@@ -237,227 +236,260 @@ def simulate_pod(
         if b[0] == target_bid:
             target_body = b
             break
-    target_has_atmo = target_body is not None and target_body[6] > 0.0
-    capture_r = max(BULLSEYE_RADIUS, (target_body[5] * 0.14) if target_body is not None else BULLSEYE_RADIUS)
 
-    start_dist = math.hypot(tx - config.launch_x, ty - config.launch_y)
-    # Distance-adapted orbital injection speed & course-correction authority
-    base_speed = max(560.0, min(2150.0, 480.0 + start_dist * 0.28))
-    steer_accel = max(860.0, min(2100.0, 720.0 + start_dist * 0.16))
-    terminal_radius = max(560.0, min(1250.0, 420.0 + start_dist * 0.14))
+    target_r = target_body[6] if target_body is not None else 0.0
+    capture_r = max(BULLSEYE_BASE_R, target_r * 0.28) if target_r >= 24.0 else max(BULLSEYE_BASE_R, target_r * 1.25)
 
-    launch_angle, launch_speed = brain.decide_launch(config.mission_inputs(), base_speed)
+    start_dist = math.sqrt(
+        (tx - config.launch_x) ** 2
+        + (ty - config.launch_y) ** 2
+        + (tz - config.launch_z) ** 2
+    )
 
-    x = config.launch_x
-    y = config.launch_y
-    vx = math.cos(launch_angle) * launch_speed
-    vy = math.sin(launch_angle) * launch_speed
+    # Distance-scaled launch velocity & HIGH-AUTHORITY aggressive steering acceleration!
+    base_speed = max(185.0, min(720.0, 140.0 + start_dist * 0.23))
+    aggressive_steer_accel = max(460.0, min(1350.0, 380.0 + start_dist * 0.34))
+    terminal_radius = max(195.0, min(460.0, 155.0 + start_dist * 0.14))
+
+    vx, vy, vz = brain.decide_launch(base_speed)
+    x, y, z = config.launch_x, config.launch_y, config.launch_z
 
     fuel = 1.0
-    alt_km = 260.0
-    entered_target_atmo = False
+    entered_atmo = False
     guidance_ever = False
+    evaded_obstacle = False
     peak_heat = 0.0
     status = "lost"
     final_dist = 99999.0
     min_dist_to_target = start_dist
     hit_object_name = None
 
-    # Compact per-frame array:
-    # [x, y, guidance_on(0/1), gx, gy, vx, vy, heat(0..1), alt_km]
+    # Compact 3D per-frame telemetry:
+    # [x, y, z, mode(0=space,1=atmo/terminal,2=aggressive_evade), gx, gy, gz, vx, vy, vz, heat]
     frames = [] if record_frames else None
 
     for step in range(MAX_STEPS):
-        d_target = math.hypot(x - tx, y - ty)
+        d_target = math.sqrt((x - tx) ** 2 + (y - ty) ** 2 + (z - tz) ** 2)
         if d_target < min_dist_to_target:
             min_dist_to_target = d_target
 
         ax = 0.0
         ay = 0.0
+        az = 0.0
         in_any_atmo = False
         in_target_atmo = False
-        active_atmo_density = 0.0
+        atmo_density = 0.0
         crashed_name = None
+        landed_target_planet = False
         docked_bullseye = False
 
-        # 1. Accumulate real Newtonian gravity & check atmospheres/collisions across the Solar System
-        for bid, bname, bkind, bx, by, br, batmo, bgm in bodies:
+        # Nearest threatening non-target obstacle for active evasive swerve sensors!
+        near_obs_dx = 0.0
+        near_obs_dy = 0.0
+        near_obs_dz = 0.0
+        near_obs_danger = 0.0
+
+        for bid, bname, bkind, bx, by, bz, br, batmo, bgm in bodies:
             dx = x - bx
             dy = y - by
-            dist = math.hypot(dx, dy)
+            dz = z - bz
+            dist = math.sqrt(dx * dx + dy * dy + dz * dz)
 
-            # Realistic Hill-sphere gravity reach: dramatic slingshots near any planet,
-            # moon, asteroid, or black hole without hijacking rockets across the whole map
-            hill_r = max(br * 2.9, 440.0)
-            if bgm > 0.0 and dist < hill_r and dist > 1.0:
-                # Smooth taper to zero at the Hill sphere boundary
+            # 1. Realistic Hill-Sphere 3D Newtonian Gravity
+            hill_r = max(br * 3.1, 165.0)
+            if bgm > 0.0 and dist < hill_r and dist > 0.5:
                 taper = 1.0 - (dist / hill_r) ** 2
-                if bid == target_bid and dist < br:
-                    g = (bgm / (br * br)) * 0.25 * taper
-                else:
-                    eff_r = max(dist, br * 0.85)
-                    g = (bgm / (eff_r * eff_r)) * taper
+                eff_r = max(dist, br * 0.92)
+                g = (bgm / (eff_r * eff_r)) * taper
                 inv_d = 1.0 / dist
                 ax -= dx * inv_d * g
                 ay -= dy * inv_d * g
+                az -= dz * inv_d * g
 
-            # Target arrival vs obstacle collision
+            # 2. Solid 3D Sphere Collision / Landing Check (ZERO CLIPPING!)
             if bid == target_bid:
                 if batmo > 0.0 and dist <= batmo:
                     in_any_atmo = True
                     in_target_atmo = True
-                    if not entered_target_atmo:
-                        entered_target_atmo = True
-                        alt_km = 120.0
-                    active_atmo_density = max(active_atmo_density, math.exp(-2.3 * (alt_km / 120.0)))
-                elif br < 120.0 and dist <= max(br * 0.95, BULLSEYE_RADIUS):
-                    docked_bullseye = True
-                    break
-                elif br >= 120.0 and batmo == 0.0 and d_target <= BULLSEYE_RADIUS:
-                    docked_bullseye = True
-                    break
+                    entered_atmo = True
+                    alt_f = max(0.0, min(1.0, (dist - br) / max(1.0, batmo - br)))
+                    atmo_density = max(atmo_density, math.exp(-2.3 * alt_f))
+
+                if br >= 24.0:
+                    # Solid planet/moon surface touchdown!
+                    if dist <= br + 1.5:
+                        # Project cleanly onto exact 3D sphere surface
+                        inv_d = 1.0 / max(dist, 1e-4)
+                        x = bx + dx * inv_d * br
+                        y = by + dy * inv_d * br
+                        z = bz + dz * inv_d * br
+                        final_dist = math.sqrt((x - tx) ** 2 + (y - ty) ** 2 + (z - tz) ** 2)
+                        if final_dist < min_dist_to_target:
+                            min_dist_to_target = final_dist
+                        landed_target_planet = True
+                        break
+                    # Also allow precision touchdown when skimming right over the target pad
+                    if d_target <= capture_r and dist <= br + capture_r * 0.65:
+                        final_dist = d_target
+                        docked_bullseye = True
+                        break
+                else:
+                    # Small satellite / comet / station capture
+                    if dist <= max(br * 1.15, BULLSEYE_BASE_R):
+                        final_dist = d_target
+                        docked_bullseye = True
+                        break
             else:
-                # Non-target body: crash if touching its core; graze atmosphere if passing through outer halo
-                if dist <= br * 0.90:
+                # Non-target solid sphere: NEVER allowed to pass through or clip inside!
+                if dist <= br + 1.5:
                     crashed_name = bname
                     break
+
+                # Obstacle-avoidance radar envelope
+                danger_r = br * 2.5 + 42.0
+                if dist < danger_r:
+                    danger = max(0.0, min(1.0, 1.0 - (dist - br) / max(1.0, danger_r - br)))
+                    if danger > near_obs_danger:
+                        near_obs_danger = danger
+                        inv_d = 1.0 / max(dist, 1e-4)
+                        # Vector pointing AWAY from obstacle center
+                        near_obs_dx = dx * inv_d
+                        near_obs_dy = dy * inv_d
+                        near_obs_dz = dz * inv_d
+
                 if batmo > 0.0 and dist <= batmo:
                     in_any_atmo = True
                     alt_f = max(0.0, min(1.0, (dist - br) / max(1.0, batmo - br)))
-                    active_atmo_density = max(active_atmo_density, math.exp(-2.6 * alt_f))
+                    atmo_density = max(atmo_density, math.exp(-2.5 * alt_f))
 
         if docked_bullseye:
-            final_dist = d_target
             status = "bullseye"
             if record_frames:
-                frames.append([round(x, 1), round(y, 1), 1, 0.0, 0.0, round(vx, 1), round(vy, 1), 0.0, 0.0])
+                frames.append([round(x, 1), round(y, 1), round(z, 1), 1, 0.0, 0.0, 0.0, round(vx, 1), round(vy, 1), round(vz, 1), 0.0])
+            break
+
+        if landed_target_planet:
+            status = "bullseye" if final_dist <= capture_r else "landed"
+            if record_frames:
+                frames.append([round(x, 1), round(y, 1), round(z, 1), 1, 0.0, 0.0, 0.0, round(vx, 1), round(vy, 1), round(vz, 1), 0.0])
             break
 
         if crashed_name is not None:
             status = "crashed_object"
             hit_object_name = crashed_name
             if record_frames:
-                frames.append([round(x, 1), round(y, 1), 0, 0.0, 0.0, round(vx, 1), round(vy, 1), 0.0, round(alt_km, 1)])
+                frames.append([round(x, 1), round(y, 1), round(z, 1), 0, 0.0, 0.0, 0.0, round(vx, 1), round(vy, 1), round(vz, 1), 0.0])
             break
 
-        # 2. Atmospheric Drag & Hypersonic Re-entry Heating
+        # 3. Deep-space empty target capture (when user targeted open 3D space)
+        if target_bid is None and d_target <= capture_r:
+            final_dist = d_target
+            status = "bullseye"
+            if record_frames:
+                frames.append([round(x, 1), round(y, 1), round(z, 1), 1, 0.0, 0.0, 0.0, round(vx, 1), round(vy, 1), round(vz, 1), 0.0])
+            break
+
+        # 4. Atmospheric Drag & Real Hypersonic Re-entry Heating
         heat = 0.0
-        speed_now = math.hypot(vx, vy)
+        spd_now = math.sqrt(vx * vx + vy * vy + vz * vz)
         if in_any_atmo:
-            drag = ATMO_DRAG * active_atmo_density * (0.45 + 0.55 * min(2.2, speed_now / 620.0))
+            drag = ATMO_DRAG * atmo_density * (0.45 + 0.55 * min(2.2, spd_now / 260.0))
             ax -= drag * vx
             ay -= drag * vy
-            raw_heat = math.sqrt(active_atmo_density) * ((speed_now / 740.0) ** 3)
+            az -= drag * vz
+            raw_heat = math.sqrt(atmo_density) * ((spd_now / 285.0) ** 3)
             heat = max(0.0, min(1.0, raw_heat * 1.45))
             if heat > peak_heat:
                 peak_heat = heat
 
-        # 3. Phase 2: Course-Correction Thrusters (Inside Atmosphere OR Terminal Approach!)
-        guidance_on = in_target_atmo or (d_target <= terminal_radius)
-        gx = 0.0
-        gy = 0.0
-        glide = 0.0
+        # 5. Phase 2: RAPID AGGRESSIVE 3D COURSE CHANGING!
+        # Engages inside atmosphere, in terminal approach, OR when swerving around an obstacle!
+        evading = near_obs_danger > 0.18
+        terminal = in_target_atmo or (d_target <= terminal_radius)
+        mode = 2 if (evading and not in_target_atmo) else (1 if terminal else 0)
 
-        if guidance_on:
+        gx = gy = gz = 0.0
+        if mode > 0:
             guidance_ever = True
-            norm_scale = max(600.0, terminal_radius)
+            if evading:
+                evaded_obstacle = True
+
+            norm_s = max(240.0, terminal_radius)
+            v_norm = max(220.0, base_speed)
             sensors = [
-                max(-1.5, min(1.5, (tx - x) / norm_scale)),
-                max(-1.5, min(1.5, (ty - y) / norm_scale)),
-                min(2.0, d_target / norm_scale),
-                max(-1.5, min(1.5, vx / max(500.0, base_speed))),
-                max(-1.5, min(1.5, vy / max(500.0, base_speed))),
-                max(0.0, min(1.0, alt_km / 120.0)),
+                max(-1.5, min(1.5, (tx - x) / norm_s)),
+                max(-1.5, min(1.5, (ty - y) / norm_s)),
+                max(-1.5, min(1.5, (tz - z) / norm_s)),
+                min(2.0, d_target / norm_s),
+                max(-1.5, min(1.5, vx / v_norm)),
+                max(-1.5, min(1.5, vy / v_norm)),
+                max(-1.5, min(1.5, vz / v_norm)),
+                near_obs_dx,
+                near_obs_dy,
+                near_obs_dz,
+                near_obs_danger,
                 1.0 if in_target_atmo else -1.0,
-                fuel,
             ]
+
             if fuel > 0.0:
-                gx, gy, glide = brain.decide_guidance(sensors)
-                mag = math.hypot(gx, gy)
-                if mag > 1.0:
-                    gx /= mag
-                    gy /= mag
-                ax += gx * steer_accel
-                ay += gy * steer_accel
-                fuel = max(0.0, fuel - (mag * 0.65 + glide * 0.25) * FUEL_BURN_RATE * DT)
+                gx, gy, gz = brain.decide_guidance(sensors)
+                gmag = math.sqrt(gx * gx + gy * gy + gz * gz)
+                if gmag > 1.0:
+                    gx /= gmag
+                    gy /= gmag
+                    gz /= gmag
 
-        # Guaranteed 2.5D vertical descent inside targeted planet's atmosphere (never hovers!)
-        if in_target_atmo:
-            descend_rate = 74.0 - glide * 52.0
-            alt_km = max(0.0, alt_km - descend_rate * DT)
-        else:
-            alt_km = max(125.0, min(999.0, d_target * 0.22))
+                # Aggressive high-G lateral steering burst!
+                # Even higher burst authority when actively dodging an obstacle or banking in atmosphere
+                burst = 1.35 if (evading or in_target_atmo) else 1.0
+                ax += gx * aggressive_steer_accel * burst
+                ay += gy * aggressive_steer_accel * burst
+                az += gz * aggressive_steer_accel * burst
 
-        if record_frames and (step % 2 == 0 or guidance_on):
+                fuel = max(0.0, fuel - gmag * FUEL_BURN_RATE * DT)
+
+        if record_frames and (step % 2 == 0 or mode > 0):
             frames.append([
-                round(x, 1),
-                round(y, 1),
-                1 if guidance_on else 0,
-                round(gx, 2),
-                round(gy, 2),
-                round(vx, 1),
-                round(vy, 1),
+                round(x, 1), round(y, 1), round(z, 1),
+                mode,
+                round(gx, 2), round(gy, 2), round(gz, 2),
+                round(vx, 1), round(vy, 1), round(vz, 1),
                 round(heat, 2),
-                round(alt_km, 1),
             ])
 
-        # 4. Integrate orbital motion
+        # 6. Integrate 3D orbital motion
         vx += ax * DT
         vy += ay * DT
+        vz += az * DT
         x += vx * DT
         y += vy * DT
+        z += vz * DT
 
-        # 5. Check Touchdown / Target Capture
-        new_d = math.hypot(x - tx, y - ty)
-        if new_d < min_dist_to_target:
-            min_dist_to_target = new_d
-
-        if target_has_atmo and target_body is not None:
-            tbx, tby, tbr = target_body[3], target_body[4], target_body[5]
-            dist_tb = math.hypot(x - tbx, y - tby)
-            if entered_target_atmo and new_d <= capture_r:
-                final_dist = new_d
-                status = "bullseye"
-                if record_frames:
-                    frames.append([round(x, 1), round(y, 1), 1, 0.0, 0.0, round(vx, 1), round(vy, 1), 0.0, 0.0])
-                break
-            if entered_target_atmo and alt_km <= 0.0:
-                final_dist = new_d
-                status = "bullseye" if final_dist <= capture_r else ("landed" if dist_tb <= tbr + 55.0 else "escaped")
-                if record_frames:
-                    frames.append([round(x, 1), round(y, 1), 1, 0.0, 0.0, round(vx, 1), round(vy, 1), 0.0, 0.0])
-                break
-        else:
-            if new_d <= capture_r:
-                final_dist = new_d
-                status = "bullseye"
-                if record_frames:
-                    frames.append([round(x, 1), round(y, 1), 1, 0.0, 0.0, round(vx, 1), round(vy, 1), 0.0, 0.0])
-                break
-
-        # 6. Out of Solar System bounds
-        if x < -900.0 or x > WORLD_W + 900.0 or y < -900.0 or y > WORLD_H + 900.0:
+        # 7. Escaped Solar System bounds
+        if x < -1400.0 or x > 4200.0 or abs(y) > 1300.0 or abs(z) > 2200.0:
             status = "escaped"
             break
 
-    # Smooth distance-normalized fitness (clean flybys always beat crashing into obstacles!)
-    norm_d = min_dist_to_target / max(800.0, start_dist)
-    fitness = max(0.0, 1.25 - norm_d) * 760.0
+    # Smooth 3D shaped fitness (zero clipping + strong reward for curving around obstacles!)
+    err = final_dist if status in ("landed", "bullseye") else min_dist_to_target
+    norm_d = err / max(320.0, start_dist)
+    fitness = max(0.0, 1.3 - norm_d) * 780.0
 
     if guidance_ever:
-        fitness += 220.0
-    if entered_target_atmo:
+        fitness += 200.0
+    if entered_atmo:
         fitness += 160.0
+    if evaded_obstacle and status != "crashed_object":
+        fitness += 110.0
 
-    err = final_dist if status in ("landed", "bullseye") else min_dist_to_target
-    fitness += 820.0 * math.exp(-err / max(220.0, start_dist * 0.16))
-    fitness += 600.0 * math.exp(-err / 65.0)
+    fitness += 880.0 * math.exp(-err / max(110.0, start_dist * 0.16))
+    fitness += 640.0 * math.exp(-err / max(24.0, capture_r * 1.1))
 
     if status == "crashed_object":
-        # Strong proportional penalty so avoiding blocking planets/asteroids always pays off
-        fitness *= 0.48
+        # Heavy crash penalty so rockets ALWAYS evolve to curve cleanly around blocking planets/objects
+        fitness *= 0.40
     elif status == "bullseye":
-        fitness += 450.0 + 40.0 * fuel
+        fitness += 520.0 + 40.0 * fuel
 
     fitness = max(0.0, fitness)
 
@@ -465,7 +497,8 @@ def simulate_pod(
         "fitness": round(fitness, 2),
         "status": status,
         "bullseye": status == "bullseye",
-        "entered_atmo": entered_target_atmo,
+        "entered_atmo": entered_atmo,
+        "evaded": evaded_obstacle and status != "crashed_object",
         "peak_heat": round(peak_heat, 2),
         "hit_object": hit_object_name,
         "landing_dist": round(final_dist, 1) if status in ("landed", "bullseye") else None,

@@ -1,10 +1,10 @@
 """
-server.py - Local HTTP Server & API for the Massive-Scale Orbital Re-Entry AI.
+server.py - Local HTTP Server & 3D API for the Solar System Rocket AI.
 
 Run with:
     python3 orbital_drop_ai/server.py
 
-Then open http://127.0.0.1:8765 in your browser.
+Then open http://127.0.0.1:8765 in your browser. Works 100% offline!
 """
 
 import json
@@ -49,16 +49,26 @@ class OrbitalHandler(BaseHTTPRequestHandler):
         except json.JSONDecodeError:
             return {}
 
+    def _serve_file(self, rel_path: str, content_type: str) -> None:
+        full_path = os.path.join(BASE_DIR, rel_path)
+        if not os.path.isfile(full_path):
+            self.send_error(404, "File Not Found")
+            return
+        with open(full_path, "rb") as f:
+            data = f.read()
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def do_GET(self):
         if self.path in ("/", "/index.html"):
-            html_path = os.path.join(BASE_DIR, "index.html")
-            with open(html_path, "rb") as f:
-                content = f.read()
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(content)))
-            self.end_headers()
-            self.wfile.write(content)
+            self._serve_file("index.html", "text/html; charset=utf-8")
+            return
+
+        if self.path == "/vendor/three.min.js":
+            self._serve_file(os.path.join("vendor", "three.min.js"), "application/javascript; charset=utf-8")
             return
 
         if self.path == "/api/state":
@@ -94,6 +104,7 @@ class OrbitalHandler(BaseHTTPRequestHandler):
                 manager.set_target(
                     x=body.get("x", manager.config.target_x),
                     y=body.get("y", manager.config.target_y),
+                    z=body.get("z", manager.config.target_z),
                     name=body.get("name"),
                     body_id=body.get("body_id"),
                 )
@@ -109,8 +120,9 @@ class OrbitalHandler(BaseHTTPRequestHandler):
             with sim_lock:
                 manager.move_object(
                     obj_id=body.get("id", ""),
-                    x=body.get("x", 0),
-                    y=body.get("y", 0),
+                    x=body.get("x", 0.0),
+                    y=body.get("y", 0.0),
+                    z=body.get("z", 0.0),
                 )
                 payload = {
                     "ok": True,
@@ -139,8 +151,8 @@ class OrbitalHandler(BaseHTTPRequestHandler):
 
 def main():
     server = ThreadingHTTPServer((HOST, PORT), OrbitalHandler)
-    print(f"\n  Massive Orbital Re-Entry AI running at http://{HOST}:{PORT}")
-    print("  Press Ctrl+C to stop.\n")
+    print(f"\n  3D Solar System Rocket AI running at http://{HOST}:{PORT}")
+    print("  100% offline ready. Press Ctrl+C to stop.\n")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

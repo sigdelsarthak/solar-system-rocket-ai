@@ -286,14 +286,17 @@ def simulate_pod(
             dy = y - by
             dist = math.hypot(dx, dy)
 
-            # Gravity (cut off cleanly beyond 3200 px for distant planets to stay realistic & fast)
-            if bgm > 0.0 and dist < 3400.0 and dist > 1.0:
-                # Soften inside a targeted planet's 2.5D disc so spacecraft glides smoothly across it
+            # Realistic Hill-sphere gravity reach: dramatic slingshots near any planet,
+            # moon, asteroid, or black hole without hijacking rockets across the whole map
+            hill_r = max(br * 2.9, 440.0)
+            if bgm > 0.0 and dist < hill_r and dist > 1.0:
+                # Smooth taper to zero at the Hill sphere boundary
+                taper = 1.0 - (dist / hill_r) ** 2
                 if bid == target_bid and dist < br:
-                    g = (bgm / (br * br)) * 0.25
+                    g = (bgm / (br * br)) * 0.25 * taper
                 else:
                     eff_r = max(dist, br * 0.85)
-                    g = bgm / (eff_r * eff_r)
+                    g = (bgm / (eff_r * eff_r)) * taper
                 inv_d = 1.0 / dist
                 ax -= dx * inv_d * g
                 ay -= dy * inv_d * g
@@ -437,23 +440,24 @@ def simulate_pod(
             status = "escaped"
             break
 
-    # Smooth distance-normalized fitness (works identically for 600 px shots AND 9,000 px interplanetary shots!)
+    # Smooth distance-normalized fitness (clean flybys always beat crashing into obstacles!)
     norm_d = min_dist_to_target / max(800.0, start_dist)
-    fitness = max(0.0, 1.2 - norm_d) * 750.0
+    fitness = max(0.0, 1.25 - norm_d) * 760.0
 
     if guidance_ever:
-        fitness += 180.0
+        fitness += 220.0
     if entered_target_atmo:
-        fitness += 140.0
-    if status == "crashed_object":
-        fitness -= 160.0
+        fitness += 160.0
 
     err = final_dist if status in ("landed", "bullseye") else min_dist_to_target
-    fitness += 780.0 * math.exp(-err / max(180.0, start_dist * 0.14))
-    fitness += 560.0 * math.exp(-err / 52.0)
+    fitness += 820.0 * math.exp(-err / max(220.0, start_dist * 0.16))
+    fitness += 600.0 * math.exp(-err / 65.0)
 
-    if status == "bullseye":
-        fitness += 350.0 + 40.0 * fuel
+    if status == "crashed_object":
+        # Strong proportional penalty so avoiding blocking planets/asteroids always pays off
+        fitness *= 0.48
+    elif status == "bullseye":
+        fitness += 450.0 + 40.0 * fuel
 
     fitness = max(0.0, fitness)
 

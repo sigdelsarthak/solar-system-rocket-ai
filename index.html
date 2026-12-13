@@ -1657,8 +1657,8 @@ function drawPods(cursor) {
           else if (heat > 0.22) ctx.strokeStyle = `rgba(251, ${Math.round(146 + heat * 80)}, 60, 0.94)`;
           else ctx.strokeStyle = pod.bullseye ? "#4ade80" : "#fbbf24";
         } else {
-          ctx.lineWidth = 1.4 * invZ;
-          ctx.strokeStyle = guidOn ? "rgba(251, 146, 60, 0.25)" : "rgba(125, 211, 252, 0.22)";
+          ctx.lineWidth = 1.65 * invZ;
+          ctx.strokeStyle = guidOn ? "rgba(251, 146, 60, 0.42)" : "rgba(125, 211, 252, 0.34)";
         }
         ctx.beginPath(); ctx.moveTo(prev[0], prev[1]); ctx.lineTo(curr[0], curr[1]); ctx.stroke();
       }

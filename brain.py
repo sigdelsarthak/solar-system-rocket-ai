@@ -1,13 +1,16 @@
 """
-brain.py - Pure-Python Neural Network for the Full Solar System Orbital AI.
+brain.py - Hybrid Orbital Launch + Neural Guidance Brain.
 
-Two-phase brain:
-  1. Launch Network (5 -> 10 -> 2):
-     Reads normalized vector to any target anywhere in the 12,000 x 7,500
-     Solar System and outputs full-circle launch angle offset & speed factor.
-  2. Guidance Network (8 -> 12 -> 3):
-     Engages when entering a planet's atmosphere or approaching any orbital
-     target, actively firing 2D course-correction thrusters + descent flare.
+Phase 1 (Deep-Space Orbital Injection):
+  Uses direct, cleanly evolvable launch parameters (launch_angle, speed_mult)
+  so evolution can smoothly sweep trajectories, follow winning momentum, and
+  fan out around blocking planets/asteroids without getting trapped in neural
+  weight plateaus.
+
+Phase 2 (In-Atmosphere & Terminal Course Correction):
+  Uses a pure-Python Neural Network (8 -> 12 -> 3) that reads live flight
+  sensors (relative target vector, velocity, altitude, atmosphere flag, fuel)
+  and fires 2D course-correction thrusters + aerodynamic glide control.
 """
 
 import math
@@ -20,6 +23,14 @@ def _tanh(x: float) -> float:
     if x < -12.0:
         return -1.0
     return math.tanh(x)
+
+
+def wrap_angle(a: float) -> float:
+    while a > math.pi:
+        a -= 2.0 * math.pi
+    while a < -math.pi:
+        a += 2.0 * math.pi
+    return a
 
 
 class TinyMLP:
@@ -37,13 +48,13 @@ class TinyMLP:
             [random.gauss(0.0, s1) for _ in range(n_in)]
             for _ in range(n_hidden)
         ]
-        self.b1 = [random.gauss(0.0, 0.25) for _ in range(n_hidden)]
+        self.b1 = [random.gauss(0.0, 0.2) for _ in range(n_hidden)]
 
         self.w2 = [
             [random.gauss(0.0, s2) for _ in range(n_hidden)]
             for _ in range(n_out)
         ]
-        self.b2 = [random.gauss(0.0, 0.25) for _ in range(n_out)]
+        self.b2 = [random.gauss(0.0, 0.2) for _ in range(n_out)]
 
     def forward(self, inputs: list) -> list:
         hidden = []
@@ -75,7 +86,7 @@ class TinyMLP:
         copy.b2 = self.b2[:]
         return copy
 
-    def mutate(self, rate: float = 0.16, strength: float = 0.05) -> None:
+    def mutate(self, rate: float = 0.25, strength: float = 0.14) -> None:
         for row in self.w1:
             for i in range(len(row)):
                 if random.random() < rate:
@@ -92,40 +103,28 @@ class TinyMLP:
             if random.random() < rate:
                 self.b2[i] += random.gauss(0.0, strength)
 
-    @staticmethod
-    def crossover(a: "TinyMLP", b: "TinyMLP") -> "TinyMLP":
-        child = a.clone()
-        for j in range(child.n_hidden):
-            if random.random() < 0.5:
-                child.b1[j] = b.b1[j]
-            for i in range(child.n_in):
-                if random.random() < 0.5:
-                    child.w1[j][i] = b.w1[j][i]
-        for k in range(child.n_out):
-            if random.random() < 0.5:
-                child.b2[k] = b.b2[k]
-            for j in range(child.n_hidden):
-                if random.random() < 0.5:
-                    child.w2[k][j] = b.w2[k][j]
-        return child
-
 
 class PodBrain:
-    """Two-phase spacecraft brain supporting full 360-degree interplanetary travel."""
+    """Two-phase spacecraft brain: evolvable orbital launch + neural guidance."""
 
-    def __init__(self):
-        # Phase 1: Interplanetary launch (angle + speed)
-        self.launch_net = TinyMLP(5, 10, 2)
-        # Phase 2: In-atmosphere / terminal 2D course correction + glide flare
+    def __init__(self, launch_angle: float = None, speed_mult: float = None):
+        # Phase 1: Direct orbital launch vector (clean, smooth, never plateaus!)
+        self.launch_angle = (
+            wrap_angle(launch_angle)
+            if launch_angle is not None
+            else random.uniform(-math.pi, math.pi)
+        )
+        self.speed_mult = (
+            max(0.42, min(1.75, speed_mult))
+            if speed_mult is not None
+            else random.uniform(0.65, 1.35)
+        )
+        # Phase 2: In-atmosphere / terminal 2D neural guidance network
         self.guidance_net = TinyMLP(8, 12, 3)
 
     def decide_launch(self, mission_inputs: list, base_speed: float) -> tuple:
-        """Return (launch_angle_rad [-pi..pi], launch_speed) in full 360 degrees."""
-        out = self.launch_net.forward(mission_inputs)
-        # Full 360-degree launch freedom so any planet, moon, or deep-space target is reachable!
-        angle_rad = out[0] * math.pi
-        speed = base_speed * (0.95 + out[1] * 0.55)
-        return angle_rad, max(350.0, speed)
+        """Return (launch_angle_rad, launch_speed) in full 360 degrees."""
+        return self.launch_angle, max(320.0, base_speed * self.speed_mult)
 
     def decide_guidance(self, sensor_inputs: list) -> tuple:
         """Return (thrust_x [-1..1], thrust_y [-1..1], glide_brake [0..1])."""
@@ -134,17 +133,18 @@ class PodBrain:
 
     def clone(self) -> "PodBrain":
         copy = PodBrain.__new__(PodBrain)
-        copy.launch_net = self.launch_net.clone()
+        copy.launch_angle = self.launch_angle
+        copy.speed_mult = self.speed_mult
         copy.guidance_net = self.guidance_net.clone()
         return copy
 
-    def mutate(self, rate: float = 0.16, strength: float = 0.05) -> None:
-        self.launch_net.mutate(rate=rate, strength=strength)
-        self.guidance_net.mutate(rate=rate, strength=strength)
-
-    @staticmethod
-    def crossover(a: "PodBrain", b: "PodBrain") -> "PodBrain":
-        child = PodBrain.__new__(PodBrain)
-        child.launch_net = TinyMLP.crossover(a.launch_net, b.launch_net)
-        child.guidance_net = TinyMLP.crossover(a.guidance_net, b.guidance_net)
-        return child
+    def mutate(
+        self,
+        angle_std: float = 0.14,
+        speed_std: float = 0.10,
+        net_rate: float = 0.25,
+        net_strength: float = 0.14,
+    ) -> None:
+        self.launch_angle = wrap_angle(self.launch_angle + random.gauss(0.0, angle_std))
+        self.speed_mult = max(0.42, min(1.75, self.speed_mult + random.gauss(0.0, speed_std)))
+        self.guidance_net.mutate(rate=net_rate, strength=net_strength)

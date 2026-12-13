@@ -23,7 +23,7 @@ from evolution import EvolutionManager
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("ORBITAL_PORT", "8765"))
 
-manager = EvolutionManager(pop_size=3)
+manager = EvolutionManager(pop_size=8)
 sim_lock = threading.Lock()
 
 

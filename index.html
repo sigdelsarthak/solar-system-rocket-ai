@@ -445,8 +445,9 @@
   </div>
 </div>
 
-<!-- Offline local Three.js r147 bundle -->
-<script src="/vendor/three.min.js"></script>
+<!-- Offline local Three.js r147 bundle + browser-side 3D AI engine -->
+<script src="./vendor/three.min.js"></script>
+<script src="./sim.js"></script>
 <script>
 const canvasWrap = document.getElementById("canvasWrap");
 const labelLayer = document.getElementById("labelLayer");
@@ -1322,15 +1323,55 @@ function startPlayback(report) {
   setFlightFade(true);
 }
 
+const localSim = new window.OrbitalSim.EvolutionManager(8);
+
 async function apiPost(url, body = {}) {
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  return res.json();
+  if (url === "/api/launch") {
+    return localSim.launchBest();
+  }
+  if (url === "/api/train_step") {
+    return localSim.trainStep(body.steps ?? 1, true);
+  }
+  if (url === "/api/set_target") {
+    localSim.setTarget(
+      body.x ?? localSim.config.target_x,
+      body.y ?? localSim.config.target_y,
+      body.z ?? localSim.config.target_z,
+      body.name ?? null,
+      body.body_id ?? null
+    );
+    return {
+      ok: true,
+      aim_pct: localSim.bestAimPct,
+      config: localSim.config.toDict(),
+    };
+  }
+  if (url === "/api/move_object") {
+    localSim.moveObject(body.id || "", body.x ?? 0, body.y ?? 0, body.z ?? 0);
+    return {
+      ok: true,
+      aim_pct: localSim.bestAimPct,
+      config: localSim.config.toDict(),
+    };
+  }
+  if (url === "/api/reset") {
+    localSim.reset(Boolean(body.keep_layout));
+    return {
+      ok: true,
+      tries: 0,
+      aim_pct: 0,
+      total_hits: 0,
+      config: localSim.config.toDict(),
+    };
+  }
+  throw new Error(`Unknown API endpoint: ${url}`);
 }
-async function apiGet(url) { return (await fetch(url)).json(); }
+async function apiGet(url) {
+  if (url === "/api/state") {
+    return localSim.getState();
+  }
+  throw new Error(`Unknown API endpoint: ${url}`);
+}
 
 async function doLaunch() {
   if (isBusy) return;

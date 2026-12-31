@@ -1,6 +1,8 @@
 # 3D Solar System Rocket AI
 
-An interactive, self-learning **3D Space-to-Planet Orbital Re-Entry & Navigation AI** built in pure Python (zero pip installs) with a **100% offline 3D WebGL (Three.js) Solar System planetarium**.
+An interactive, self-learning **3D Space-to-Planet Orbital Re-Entry & Navigation AI** with a **3D WebGL (Three.js) Solar System planetarium** that runs 24/7 directly in the browser on GitHub Pages (as well as 100% offline locally).
+
+**Live Demo:** https://sigdelsarthak.github.io/solar-system-rocket-ai/
 
 ## How It Works
 - **Phase 1 — 3D Deep-Space Launch (`brain.py`):** Evolves a 3D launch vector (`yaw`, `pitch`, `speed`) using directional momentum and anti-stall obstacle exploration across an 8-rocket squad.

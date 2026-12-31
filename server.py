@@ -71,6 +71,10 @@ class OrbitalHandler(BaseHTTPRequestHandler):
             self._serve_file(os.path.join("vendor", "three.min.js"), "application/javascript; charset=utf-8")
             return
 
+        if self.path == "/sim.js":
+            self._serve_file("sim.js", "application/javascript; charset=utf-8")
+            return
+
         if self.path == "/api/state":
             with sim_lock:
                 self._send_json({
